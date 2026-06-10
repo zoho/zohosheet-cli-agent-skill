@@ -533,23 +533,18 @@ cell set <ref> "<value>"         Write a literal value (e.g. cell set A1 "Revenu
 cell set <ref> --formula <expr>  Write a formula  (e.g. cell set B10 --formula =SUM(B2:B9))
 ```
 
-> **Quoting rule — mandatory:** Always wrap every `cell set` value in double quotes — numbers,
-> dates, emoji, currency symbols included. Unquoted values fail silently or misparse on spaces
-> and special characters. Formulas are the **only** exception: use the `--formula` flag with
-> no quotes, or the formula becomes plain text.
->
-> ```
-> cell set A1 "Employee Name"        ← correct (text)
-> cell set B1 "125000"               ← correct (number)
-> cell set C1 "🟢 Active"            ← correct (emoji + text)
-> cell set E5 --formula =SUM(A1:A4)  ← correct (live formula)
-> cell set E5 "=SUM(A1:A4)"          ← WRONG — stored as plain text
-> ```
->
-> **Text literals inside formulas must be enclosed in double quotes (`"`).**
-> When a formula contains text values (strings passed to functions like `IF`, `CONCATENATE`,
-> `VLOOKUP`, etc.), those values must be wrapped in double quotes. Without quotes, Zoho
-> Sheet treats them as named ranges or cell references and raises a formula error if no such
+ **Quoting rule — mandatory:** Always wrap every `cell set` value in double quotes — numbers, dates, emoji, currency symbols included. Unquoted values fail silently or misparse on spaces and special characters. Formulas are the **only** exception: use the `--formula` flag with no quotes, or the formula becomes plain text.
+ ```
+ > cell set A1 "Employee Name"        ← correct (text)
+ > cell set B1 "125000"               ← correct (number)
+ > cell set C1 "🟢 Active"            ← correct (emoji + text)
+ > cell set E5 --formula =SUM(A1:A4)  ← correct (live formula)
+ > cell set E5 "=SUM(A1:A4)"          ← WRONG — stored as plain text
+ ```
+
+ **Text literals inside formulas must be enclosed in double quotes (`"`).**
+ When a formula contains text values (strings passed to functions like `IF`, `CONCATENATE`,
+ `VLOOKUP`, etc.), those values must be wrapped in double quotes. Without quotes, Zoho Sheet treats them as named ranges or cell references and raises a formula error if no such
 > name exists.
 >
 > ```
@@ -674,6 +669,189 @@ table manage <tableName>                     Get table info (range, options, col
 >
 > **`table delete` erases formatting by default.** Use `table delete MyTable --keep-format`
 > when you want to remove the table object but preserve colours, borders, and fonts on the cells.
+
+### Pivot Table Operations
+
+> **Default name rule:** Every `pivot create` assigns the next global name — `PivotTable1`,
+> `PivotTable2`, `PivotTable3`, … The counter is workbook-wide (not per-sheet).
+> **Rename immediately** after creation so all subsequent commands use a meaningful name instead
+> of the opaque auto-assigned ID.
+
+```
+pivot list                                         List all pivot tables in the workbook
+pivot create <range|Sheet!Range> [--dest <cell>|--newsheet] [--name <name>]
+                                                   Create a pivot table from a data range.
+                                                   Default: placed on a new sheet.
+                                                   --dest <cell>  place on the active sheet at cell.
+                                                   --name <name>  rename immediately on creation.
+pivot delete <pivotId|pivotName>                   Delete a pivot table
+pivot info <pivotId|pivotName>                     Show name, source range, headers for a pivot
+pivot fields <pivotId|pivotName>                   List all available fields (index + type)
+pivot refresh <pivotId|pivotName>                  Refresh pivot data from source
+pivot rename <pivotId|pivotName> <newName>         Rename a pivot table
+pivot move <pivot> <destCell> [--sheet <name>]     Move pivot to a different cell / sheet
+pivot copy <pivot> <destCell> [--sheet <name>]     Copy pivot to a different cell / sheet
+pivot selectfield <pivot> <headerIdx> <area> [fieldIdx]
+                                                   Add a source field into an area.
+                                                   Areas: row|column|value|filter|none (or 0-4)
+pivot changefield <pivot> <fieldIdx> <fromArea> <destIdx> <toArea>
+                                                   Move a field from one area/position to another
+pivot removefield <pivot> <fieldIdx> <area>        Remove a field from an area
+pivot filter <pivot> <fieldIdx> <area> --condition <op> <val1> [val2] [--valuefield <idx>]
+pivot filter <pivot> <fieldIdx> <area> --selection <idx1,idx2,...>
+                                                   Apply a filter on a pivot field.
+                                                   Operators: equals, notequals, gt, gte, lt, lte,
+                                                   between, notbetween, top10, bottom10, top10percent,
+                                                   bottom10percent, top10sum, bottom10sum
+pivot removefilter <pivot> <fieldIdx> <area>       Remove a filter from a pivot field
+pivot filterinfo <cell>                            Inspect the filter state at a pivot cell
+pivot sort <pivot> <fieldIdx> <area> <asc|desc> [sortAggIdx]
+                                                   Sort a pivot field ascending or descending
+pivot removesort <pivot> <fieldIdx> <area>         Remove sort on a pivot field
+pivot group <pivot> <fieldIdx> <area> <min> <max> <range> [--mindefault] [--maxdefault]
+                                                   Apply numeric grouping to a row/column field
+pivot dategroup <pivot> <fieldIdx> <area> <types> <min> <max> <days> [--mindefault] [--maxdefault]
+                                                   Apply date grouping. Types (comma-sep):
+                                                   year,quarter,month,day,hour,minute,second
+pivot removegroup <pivot> <fieldIdx> <area>        Remove grouping from a pivot field
+pivot properties <pivot> <property> <true|false>   Toggle pivot-level properties.
+                                                   Properties: subtotal, rowtotal, coltotal,
+                                                   repeat, hideerrors
+pivot aggregation <pivot> <fieldIdx> <type>        Set value field aggregation.
+                                                   Types: sum, count, countnums, distinct, avg,
+                                                   min, max, median, product, stdev, stdevp, var, varp
+pivot showdataas <pivot> <fieldIdx> <type>         Show value as relative calculation.
+                                                   Types: nochange, percent_row, percent_col,
+                                                   percent_total
+pivot changesource <pivot> <range> [--sheet <name>]  Change the source data range
+pivot cellinfo <cell>                              Get pivot metadata for a specific output cell
+pivot refreshonload [true|false]                   Refresh all pivot tables when the file is opened
+```
+
+**Standard pivot creation pattern:**
+```
+pivot create SalesData!A1:E200 --newsheet
+pivot rename PivotTable1 SalesByRegion
+pivot fields SalesByRegion
+pivot selectfield SalesByRegion 0 row         # field [0] → row area
+pivot selectfield SalesByRegion 4 value       # field [4] → value area
+pivot aggregation SalesByRegion 0 sum
+pivot refresh SalesByRegion
+```
+
+> **`pivot create` with `--name`** renames on creation — equivalent to creating then renaming:
+> ```
+> pivot create A1:E200 --newsheet --name SalesByRegion
+> ```
+> When using the two-step form, predict the auto-name by counting all prior `pivot create`
+> calls in the script (workbook-wide). The first pivot is `PivotTable1`, the second `PivotTable2`,
+> and so on.
+
+---
+
+### Chart Operations
+
+> **Default title rule:** Every `chart insert` sets the chart title to `"Chart Title"`. There is
+> **no incrementing counter** — every newly inserted chart on any sheet starts with exactly
+> `"Chart Title"`. **Rename immediately** after insertion using `chart rename "Chart Title" <newName>`
+> so the name is unique and all subsequent commands can resolve it reliably. The rename is stored
+> in the session cache and used for resolution from that point forward.
+
+```
+chart list [--all]                                 List charts on the active sheet (--all: workbook-wide)
+chart insert <range> <type> [--pos x1,y1,x2,y2] [--postype 0|1|2]
+                                                   Insert a chart from a data range.
+                                                   Default position: (0,0,500,300).
+                                                   Type uses combined type_subtype format (see below).
+chart rename <chartName|chartId> <newName>         Rename a chart (updates session name cache)
+chart delete <chartName|chartId>                   Delete a chart
+chart move <chartName|chartId> <destinationSheet>  Move chart to a different sheet
+chart clone <chartName|chartId>                    Duplicate a chart on the same sheet
+chart position <chart> <x1,y1,x2,y2> [--postype 0|1|2]
+                                                   Reposition / resize a chart
+chart type <chartName|chartId> <type>              Change chart type (e.g. bar → line)
+chart source <chartName|chartId> <range>           Change chart data range
+chart customize <chartName|chartId> [options]      Set chart data-source properties
+                                                   Options:
+                                                     --range <A1:B10>            Repeat for multi-range
+                                                     --series-in <rows|columns>  Default: columns
+                                                     --combine-horizontal <on|off>
+                                                     --include-hidden <on|off>   Default: off
+                                                     --first-row-labels <on|off>
+                                                     --first-col-labels <on|off>
+chart info <chartName|chartId>                     Get chart metadata
+chart get range <A1:C5>                            Get charts overlapping a cell range
+chart get id <id1,id2,...>                         Get charts by ID(s)
+chart recommend <range>                            Get recommended chart types for a data range
+chart style <chart> <property> <value>             Style the chart (title, subtitle, bgcolor, legend…)
+chart series <chart> <property> <value> [idx|--all]  Configure series appearance
+chart datalabel <chart> ...                        Configure data labels on a chart
+chart axis <chart> ...                             Configure chart axes
+chart gridline <chart> ...                         Configure grid lines
+chart view <chart> [count <n>] [series <idx>] [filtertype <0|1>] [reset]
+                                                   Set chart top/bottom view properties
+chart topbottom <chartName|chartId>                Get top/bottom view state
+chart autoexpand ...                               Configure auto-expand on data change
+```
+
+**Chart types — combined type_subtype strings:**
+
+| Category | Accepted values |
+|---|---|
+| Bar | `bar`, `bar_stacked`, `bar_stacked_100`, `bar_grouped` |
+| Column | `column`, `column_stacked`, `column_stacked_100`, `column_grouped` |
+| Line | `line`, `line_spline`, `line_step`, `line_timeline` |
+| Pie | `pie`, `pie_semi`, `pie_doughnut`, `pie_semi_doughnut`, `pie_parliament`, `doughnut_parliament` |
+| Area | `area`, `area_stacked`, `area_stacked_100`, `area_time` |
+| Scatter | `scatter`, `scatter_line`, `scatter_line_markers`, `scatter_bubble` |
+| Other | `race`, `waterfall`, `bullet`, `bullet_vertical`, `funnel`, `funnel_weighted` |
+| Other | `pareto`, `histogram`, `stock`, `stock_ohlc`, `radar`, `radar_spiderweb` |
+| Other | `wordcloud`, `combo`, `boxplot`, `boxplot_grouped_horizontal`, `boxplot_vertical`, `boxplot_grouped_vertical` |
+
+**Recommended chart types by scenario:**
+
+| Situation | Chart Type |
+|---|---|
+| Compare categories | `bar` or `column` |
+| Show trends over time | `line` |
+| Show proportions (≤ 5 slices) | `pie` or `pie_doughnut` |
+| Multiple metrics side by side | `column_grouped` |
+| Cumulative contribution | `area_stacked` |
+| Correlation between two measures | `scatter` |
+| Part-to-whole with flow | `waterfall` |
+
+**Standard chart insertion pattern:**
+```
+# 1. Insert — every chart starts with default title "Chart Title"
+chart insert A1:C13 line --pos 0,0,600,350
+
+# 2. Rename IMMEDIATELY — "Chart Title" is the default; rename before doing anything else
+chart rename "Chart Title" RevenueByMonth
+
+# 3. Style and configure using the new name
+chart style RevenueByMonth title "Monthly Revenue"
+chart style RevenueByMonth subtitle "Jan–Dec 2025"
+chart style RevenueByMonth legend on
+chart axis RevenueByMonth htitle "Month"
+chart axis RevenueByMonth vtitle "Revenue (USD)"
+```
+
+> **Why rename immediately:** Every inserted chart starts with the same title `"Chart Title"`.
+> If you insert two charts without renaming, both share the same title and `resolve_chart_id`
+> will return the **last** one — the earlier chart becomes unreachable by name. Always rename
+> before inserting the next chart.
+
+**Chart customize examples:**
+```
+chart customize RevenueByMonth --range A1:D20 --series-in rows
+chart customize RevenueByMonth --range A1:B10 --range D1:E10 --combine-horizontal on
+chart customize RevenueByMonth --include-hidden on --first-row-labels on
+```
+
+> **Backward compatibility:** Legacy `key=value` syntax for `chart customize` is still
+> accepted with a deprecation warning. Use flags for all new scripts.
+
+---
 
 ### Formatting
 ```
@@ -1054,8 +1232,247 @@ it directly rather than letting the file default to Excel.
 | `table select <tableName>` | `table select A5:E9` — pass the cell range directly |
 | `table deletecol <name> G` | `table deletecol <name> G5:G20` — use full cell range |
 | `table rename 1 NewName` | `table rename Table1 NewName` — use the full auto-name |
+| `pivot rename 1 MyPivot` | `pivot rename PivotTable1 MyPivot` — use full auto-name (global counter) |
+| `chart rename <id> Title` | `chart rename "Chart Title" MyChart` — always quote the default title |
 | `format wrap <range> true` | `format textwrap <range> wrap` — updated syntax |
 | `col resize A 30` (manual value) | `col resize A --auto` — auto-fit is more reliable |
+
+---
+
+## Pivot Tables and Charts
+
+### When to Use a Pivot Table
+
+Create a Pivot Table when raw data has many rows that need aggregation, grouping, or multi-dimension analysis. Do **not** create a Pivot Table for already-summarised data or simple formula blocks.
+
+| Scenario | Use Pivot? |
+|---|---|
+| Total sales by region | Yes |
+| Employee count by department | Yes |
+| Average salary by designation | Yes |
+| Display raw transaction records | No |
+| Apply simple SUM to a 10-row table | No |
+
+### When to Use Charts
+
+Create Charts when trends, comparisons, or proportions are easier to understand visually than in a table. Prefer a **Pivot → Chart** workflow when the source data is raw and unaggregated.
+
+| Situation | Recommended type |
+|---|---|
+| Compare categories | `bar` or `column` |
+| Show trends over time | `line` |
+| Show proportions (≤ 5 slices) | `pie` or `pie_doughnut` |
+| Compare multiple metrics | `column_grouped` |
+
+### Decision Logic
+
+1. Is the data already summarised? → If yes, skip pivot and go straight to a chart.
+2. Does the data have many rows needing aggregation? → Create a Pivot Table first.
+3. Does the user want a visual from summarised data? → Create a Chart, bound to the pivot output range.
+4. Never create a Pie Chart with more than 5–6 categories — use `bar` instead.
+5. Never chart highly granular raw data directly — aggregate via Pivot first.
+
+### Naming Conventions — Rename Immediately
+
+**Pivot Tables:** Auto-names are assigned globally as `PivotTable1`, `PivotTable2`, `PivotTable3`, …
+The counter increments across the entire workbook (not per-sheet). Always rename immediately after
+`pivot create` so downstream commands use a stable, meaningful name:
+
+```
+pivot create SalesData!A1:E200 --newsheet
+pivot rename PivotTable1 SalesByRegion          # rename IMMEDIATELY
+```
+
+Or use the shorthand `--name` flag to rename on creation:
+```
+pivot create SalesData!A1:E200 --newsheet --name SalesByRegion
+```
+
+**Charts:** Every `chart insert` always sets the title to `"Chart Title"` — there is **no
+incrementing counter**. Every newly inserted chart (on any sheet) starts with exactly
+`"Chart Title"`. Rename immediately after insertion before doing anything else or before inserting
+the next chart:
+
+```
+chart insert B2:C14 line
+chart rename "Chart Title" RevenueByMonth       # rename IMMEDIATELY
+```
+
+If you insert two charts without renaming, both have the title `"Chart Title"` and the first
+becomes unreachable by name. Rename each chart before inserting the next.
+
+### Standard Pivot → Chart Dashboard Workflow
+
+```
+# ── Step 1: Create and configure the Pivot Table ──────────────────────────────
+pivot create SalesData!A1:F500 --newsheet --name SalesByRegion
+pivot fields SalesByRegion                      # inspect available fields
+pivot selectfield SalesByRegion 0 row           # field [0] "Region" → row area
+pivot selectfield SalesByRegion 3 value         # field [3] "Amount" → value area
+pivot aggregation SalesByRegion 0 sum           # value field: sum
+pivot refresh SalesByRegion
+
+# ── Step 2: Switch to a dashboard sheet ───────────────────────────────────────
+worksheet switch Dashboard
+
+# ── Step 3: Insert a chart bound to the pivot output range ────────────────────
+chart insert 'SalesByRegion'!A1:B10 bar --pos 0,0,600,350
+
+# ── Step 4: Rename IMMEDIATELY ────────────────────────────────────────────────
+chart rename "Chart Title" SalesBarChart
+
+# ── Step 5: Style the chart ───────────────────────────────────────────────────
+chart style SalesBarChart title "Sales by Region"
+chart style SalesBarChart legend on
+chart axis SalesBarChart vtitle "Total Sales (USD)"
+```
+
+---
+
+## Chart Placement & Dashboard Design
+
+> Compact rules for deciding **whether**, **what**, and **where** to place charts. These extend the
+> chart commands above — they do not change them. The `--pos x,y,w,h` argument on `chart insert`
+> uses **pixels** (x,y = top-left offset of the sheet's drawing layer; w,h = chart size).
+> Everything below is expressed in that same `--pos` model so it slots straight into existing scripts.
+
+### 1. Purpose
+- Bad placement (overlap, charts over data, random sizes) makes a workbook look broken even when the numbers are right. Placement is part of correctness.
+- **Exploratory sheet** = charts can be rough, stacked, ad-hoc, sit next to their data. **Dashboard / presentation sheet** = charts are aligned, uniformly sized, titled, and laid out on a grid. Apply strict placement rules only on dashboard sheets; relax them on scratch/exploratory sheets.
+
+### 2. When to Create a Chart (vs. just a table)
+- **Chart adds value** → trends over time, comparisons across categories, part-to-whole, correlation, distribution.
+- **Table/pivot is enough** → exact lookups, ≤ 3 numbers, audit/detail records, data that will be read precisely not "shaped".
+- **Type quick-pick:** time → `line`; category compare → `column`/`bar`; ≤ 5 slices part-to-whole → `pie`/`pie_doughnut`; multi-metric → `column_grouped`. Never `pie` with > 6 slices → use `bar`. Never chart raw granular rows → pivot first.
+
+### 3. Dashboard Layout Principles
+- **KPI-first:** top strip = single-number KPI tiles (cell blocks, not charts). Charts go below.
+- **Top-to-bottom story:** most important / summary chart top-left → supporting detail lower / right. Reading order = Z pattern.
+- **Executive layout:** KPI row → 1 hero chart → 2–4 supporting charts → optional detail table.
+- **Grid placement:** pick a fixed cell/pixel grid and snap every object to it. Don't free-float.
+
+### 4. Placement Rules (hard rules)
+- **Snap to cell boundaries.** Choose `--pos` x/y so the chart starts on a column/row edge, not mid-cell.
+- **Uniform dimensions.** All charts in one row share the same `h`; same-class charts share the same `w`. Don't mix sizes arbitrarily.
+- **No overlap.** Two objects must never share pixel space (see occupancy math below).
+- **Whitespace gutter.** Leave a **20 px** gap between adjacent charts (horizontal and vertical).
+- **Stay printable.** Keep all charts left of the print-area right edge; don't push charts past the last KPI column.
+- **Multiple charts:** lay out row-by-row, left→right, top→bottom; never let the next chart start before the previous one ends + gutter.
+
+### 5. Sheet Organization
+- `RawData` — untouched source rows. Never put charts here.
+- `Calc` / pivot sheets — pivots + helper formulas. Charts only if exploratory.
+- `Dashboard` — the only sheet with the strict grid + KPIs + final charts.
+- **Naming:** `RawData`, `Calc`, `Dashboard` (Title Case, no `Sheet1`). Charts: `<Metric><Type>` e.g. `RevenueLine`, `SalesByRegionBar`.
+
+### 6. Sizing Guidelines (pixels, for `--pos`)
+| Size | w × h | Use for |
+|---|---|---|
+| Small | `300 × 200` | KPI sparkline / 4-up grid tile |
+| Medium | `450 × 300` | standard 2-up dashboard chart |
+| Large | `700 × 400` | hero / single-chart report |
+- Resize rule: if available width < chart `w` + gutter, drop to the next size down before wrapping to a new row. Never shrink below Small.
+
+### 7. Formatting Standards
+- **Title:** every chart gets a real title — `chart style <name> title "..."`. No chart named `"Chart Title"` survives to save.
+- **Legend:** on for ≥ 2 series, off for single series (`chart style <name> legend on|off`).
+- **Data labels:** on for pie / few-bar charts; off for dense line/column.
+- **Gridlines:** keep light horizontal only; drop vertical clutter where supported.
+- **Colours/theme:** use the Zoho green palette (`#1A7346`, `#2E9E63`, `#A8D5B5`, panel tint `#E8F7EE`). No Office blue.
+- **Fonts:** consistent across all charts; titles slightly larger than labels.
+
+### 8. Automated Placement Algorithm
+Compute placement in pixels before inserting. Treat the dashboard origin as `(ORIGIN_X, ORIGIN_Y)`.
+
+```
+GUTTER = 20
+Maintain a list OCCUPIED of placed rects: (x, y, w, h)
+
+place_chart(w, h):
+  1. Start cursor at (ORIGIN_X, current_row_y)
+  2. If cursor.x + w > PRINT_RIGHT_EDGE:        # row full → wrap
+        cursor.x = ORIGIN_X
+        current_row_y += max_h_in_row + GUTTER  # drop below tallest in finished row
+  3. candidate = (cursor.x, current_row_y, w, h)
+  4. If candidate overlaps any rect in OCCUPIED  # see overlap test
+        shift cursor.x right past that rect + GUTTER, retry from step 2
+  5. Commit: append candidate to OCCUPIED
+        cursor.x += w + GUTTER
+        max_h_in_row = max(max_h_in_row, h)
+  6. Emit: chart insert <range> <type> --pos candidate.x,candidate.y,w,h
+```
+
+**Overlap test** (two rects A,B overlap iff): `A.x < B.x+B.w AND A.x+A.w > B.x AND A.y < B.y+B.h AND A.y+A.h > B.y`.
+
+**Detecting occupied ranges:** charts you placed (track in OCCUPIED) + KPI/title cell blocks (convert their cell range to pixels and seed OCCUPIED with them before placing any chart).
+
+**Next-slot rule:** first candidate, scanning left→right then top→bottom, that overlaps nothing and fits inside the print edge.
+
+**Fallback when no space:** (a) shrink the chart one size tier and retry; (b) if still no fit, start a new row; (c) if the sheet is full, create a second dashboard sheet (`Dashboard2`) rather than overlapping — never place a chart that fails the overlap test.
+
+### 9. Common Failure Cases (and the fix)
+- Overlapping charts → run the overlap test before every insert; never reuse a `--pos`.
+- Chart covering data → seed OCCUPIED with KPI/table cell rects first; keep charts in the dedicated chart zone.
+- Inconsistent sizing → use only Small/Medium/Large; share `h` within a row.
+- Too many charts on one sheet (> 6) → split into sections or a second dashboard sheet.
+- Untitled charts → rename + set title immediately after each insert.
+- Clutter → cap at ~6 charts, keep the 20 px gutter, strip excess gridlines/labels.
+
+### 10. Concrete Examples
+
+**Single-chart report (Large, top-left):**
+```
+chart insert 'Calc'!A1:B13 line --pos 0,0,700,400
+chart rename "Chart Title" RevenueLine
+chart style RevenueLine title "Monthly Revenue"
+```
+
+**Two-chart comparison (two Medium side by side, 20 px gutter):**
+```
+chart insert 'Calc'!A1:B10 column --pos 0,0,450,300
+chart rename "Chart Title" SalesBar
+chart style SalesBar title "Sales by Region"
+chart insert 'Calc'!D1:E10 pie --pos 470,0,450,300   # 0+450+20 = 470
+chart rename "Chart Title" SharePie
+chart style SharePie title "Market Share"
+```
+
+**Four-chart dashboard (2×2 grid of Small, 20 px gutters):**
+```
+chart insert 'Calc'!A1:B8  column --pos 0,0,300,200
+chart rename "Chart Title" C1
+chart insert 'Calc'!D1:E8  line   --pos 320,0,300,200    # 300+20
+chart rename "Chart Title" C2
+chart insert 'Calc'!A10:B17 bar   --pos 0,220,300,200    # 200+20
+chart rename "Chart Title" C3
+chart insert 'Calc'!D10:E17 pie   --pos 320,220,300,200
+chart rename "Chart Title" C4
+```
+
+**KPI + charts dashboard (KPI tiles in cells, charts start below them):**
+```
+# KPI tiles occupy A1:H4 (cells). Convert to pixels and place charts BELOW (y starts after tile band).
+cell set A1 "Total Revenue"
+cell set A2 "=Calc!B20" --formula
+# ...more KPI tiles across row...
+chart insert 'Calc'!A1:B13 line   --pos 0,110,450,300    # y=110 clears the KPI band
+chart rename "Chart Title" RevTrend
+chart style RevTrend title "Revenue Trend"
+chart insert 'Calc'!D1:E10 column --pos 470,110,450,300
+chart rename "Chart Title" RegionBars
+chart style RegionBars title "By Region"
+```
+
+### Pre-Save Placement Checklist (agent runs before `save`)
+- [ ] Strict grid applied only on the `Dashboard` sheet; exploratory sheets exempt
+- [ ] Every chart's `--pos` snaps to a cell/grid boundary
+- [ ] No two objects overlap (overlap test passed against all charts + KPI/table cell rects)
+- [ ] ≥ 20 px gutter between every adjacent chart
+- [ ] Each chart sized Small / Medium / Large only; rows share a common height
+- [ ] All charts inside the print-area right edge; ≤ 6 charts per sheet (else split / `Dashboard2`)
+- [ ] KPIs in top strip; hero chart top-left; supporting charts follow reading order
+- [ ] Every chart renamed away from `"Chart Title"` and given a real title immediately after insert
+- [ ] Zoho green palette + consistent fonts on all charts
 
 ---
 
@@ -1071,6 +1488,12 @@ it directly rather than letting the file default to Excel.
 - [ ] All `worksheet add` calls are at the top of the script
 - [ ] Every `table create` is immediately followed by `table rename TableN Name`
 - [ ] Table counter is tracked globally across all sheets
+- [ ] Every `pivot create` is immediately renamed: `pivot rename PivotTable<N> Name` (or use `--name` flag)
+- [ ] Pivot counter is tracked globally across all sheets (`PivotTable1`, `PivotTable2`, …)
+- [ ] Every `chart insert` is immediately followed by `chart rename "Chart Title" Name`
+- [ ] No two charts are inserted without renaming the first — both would share `"Chart Title"` and the first becomes unreachable
+- [ ] Chart `--pos` values pass the overlap test (no chart overlaps another chart or a KPI/table cell block); ≥ 20 px gutter between charts
+- [ ] Dashboard charts use only Small/Medium/Large sizes, snap to grid, stay inside print edge, and number ≤ 6 per sheet (see Chart Placement & Dashboard Design)
 - [ ] `table select` uses a cell range, not a table name
 - [ ] `table deletecol` uses a full cell range, not a bare column letter
 - [ ] `table insertcol` replaced with `col insert` workaround
