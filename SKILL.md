@@ -531,6 +531,8 @@ worksheet reorder <position>         Move sheet to a position
 cell get <ref>                   Read the value, formula, and type of a cell (e.g. cell get B5)
 cell set <ref> "<value>"         Write a literal value (e.g. cell set A1 "Revenue")
 cell set <ref> --formula <expr>  Write a formula  (e.g. cell set B10 --formula =SUM(B2:B9))
+cell set <ref> --hyperlink <url> [--text <label>] [--type <n>]   Insert a hyperlink (0=WEB_PAGE default, 1=RANGE, 2=EMAIL, 3=TELEPHONE, 4=DEFINED_NAME)
+cell set <ref> --note <text>     Set a note/comment on a cell
 ```
 
  **Quoting rule — mandatory:** Always wrap every `cell set` value in double quotes — numbers, dates, emoji, currency symbols included. Unquoted values fail silently or misparse on spaces and special characters. Formulas are the **only** exception: use the `--formula` flag with no quotes, or the formula becomes plain text.
@@ -551,6 +553,13 @@ cell set <ref> --formula <expr>  Write a formula  (e.g. cell set B10 --formula =
 > cell set C1 --formula =IF(A1>100,"Pass","Fail")   ← correct — strings quoted inside formula
 > cell set C1 --formula =IF(A1>100,Pass,Fail)        ← WRONG — Pass/Fail treated as named ranges
 > ```
+
+### Checkbox Operations
+```
+checkbox insert <range>                              Insert checkbox(es) in a range
+checkbox update <range> <true|false>                 Set checkbox state (also accepts 1/0, yes/no, on/off)
+checkbox delete <range>                              Delete checkbox(es) in a range
+```
 
 ### Rows & Columns
 ```
@@ -932,13 +941,137 @@ format numformat <range> <type> [flags]
   `format numformat B1 custom --date "dd mmm yyyy"`
   `format numformat B1 custom --date "dd/mm/yyyy" --time "hh:mm:ss"`
 
+### Conditional Formatting
+
+Use `cf` (or `conditional`) to create and manage conditional formatting rules.
+
+```
+cf classic [<#index>|--rule-id <id>] --range <A1:C5> [--when "expr"] [--bold] [--italic]
+           [--fill <color>] [--font-color <color>] [--condition.<key> <val>] ...
+                                                      Insert or edit a classic CF rule
+cf colorscale [<#index>|--rule-id <id>] --range <A1:C5> [--min <color>] [--mid <color>]
+              [--max <color>] [--min.color <c>] [--min.criteria_type <t>] [--min.value <v>] ...
+                                                      Insert/edit a color scale rule
+cf databar [<#index>|--rule-id <id>] --range <A1:C5> [--positive <color>] [--negative <color>]
+           [--min.criteria_type <t>] [--min.value <v>] [--max.criteria_type <t>] [--max.value <v>] ...
+                                                      Insert/edit a data bar rule
+cf iconset [<#index>|--rule-id <id>] --range <A1:C5> --set <icon_set_type> ...
+                                                      Insert/edit an icon set rule
+cf move <#index|rule-id> <--up [n]|--down [n]|--top|--bottom|--after <#index|rule-id>>
+        [--sheet <id>] [--active-cell <A1>] [--range <A1:C5>]
+                                                      Move a rule in priority order
+cf delete <#index|rule-id|--target-range <A1:C5>|--all> [--sheet <id>] [--active-cell <A1>]
+                                                      Delete CF rule(s)
+cf list [--scope workbook|sheet|range] [--sheet <id>] [--range <A1:C5>]
+                                                      List CF rules (also: cf manage)
+```
+
+> **Insert vs. edit:** Omit `#index`/`--rule-id` for insert; provide one for edit. There is no `--edit` flag — mode is determined solely by whether an index or rule-id is present. `--range` is required for insert; optional for edit (uses cached range from `cf list`).
+> **`#index` is a rule's 1-based position in the `cf list` output — not an id stored in the document.** The CLI recomputes it on every `cf list` and caches it for the next index-based command. All of `cf classic/colorscale/databar/iconset <#index>`, `cf move`, and `cf delete <#index>` resolve their number from that cache; without a prior `cf list` this session (the cache is cleared on sheet switch / workbook close), the index is out of range and the command fails.
+> **`#index` ordering is deterministic — a generated script can track it without running `cf list` between commands:**
+> - **Rules are numbered in creation order, per sheet.** Every new insert (a `cf classic/colorscale/databar/iconset` with no `#index`/`--rule-id`) is **appended at the end** — it takes the next-highest number. Across sheets, numbers are grouped by sheet in sheet order, each group in its own creation order, so track a separate running count per sheet.
+> - **`cf delete <#index>` shifts every higher number down by one.** When deleting several rules referenced by index, delete **highest-index-first** (e.g. `cf delete 5`, then `4`, then `3`) so the earlier numbers you planned don't drift. Deleting low-first invalidates every later index.
+> - **Editing a rule by `#index` is in-place — it keeps the same number and does not reorder.** `cf classic/colorscale/databar/iconset <#index>` updates that rule's formatting, condition, or even `--range` while leaving its position (and `rule_id`) unchanged, and the total count is unaffected. So an edit never invalidates the indices of other rules — you can edit several in any order. (Verified: a rule stays at the same `#index` after both a fill edit and a range change.)
+> - **`cf move` / priority changes do NOT change `#index` or the `cf list` order** — they only affect a rule's evaluation precedence. You can interleave `cf move` freely; it never disturbs the numbers used by later `cf delete`/edit commands. (Verified: the `cf list` order is unchanged by `cf move` even after save + reopen.)
+> - **Never bind a rule *type* to a fixed number** (the classic mistake: `cf colorscale 3` when #3 happens to be a Classic rule). Count in creation order to the specific rule you inserted, and make sure the sub-command matches that rule's type — the CLI rejects e.g. `cf colorscale` aimed at a Classic rule.
+> **When the order isn't predictable — editing a document built in the GUI or by an earlier run, or after many interleaved mutations — insert a `cf list` and use the shown `#index`, or reference rules by `--rule-id <id>`** (the stable engine id in the last column of `cf list`; unlike `#index` it survives across sessions and GUI edits). `cf delete` also takes `--target-range <A1:C5>` and `--all`, which need no index at all.
+> **`cf move` replaces deprecated `cf priority`.** Use `cf move` for all priority changes.
+> **`cf iconset` valid `--set` values** (snake\_case, number spelled out — or pass an integer index 0–24):
+>
+> | Count | Names |
+> |-------|-------|
+> | 3 | `three_arrows`, `three_arrows_gray`, `three_flags`, `three_traffic_lights`, `three_traffic_lights_2`, `three_signs`, `three_symbols`, `three_symbols_2` |
+> | 4 | `four_arrows`, `four_arrows_gray`, `four_red_to_black`, `four_rating`, `four_traffic_lights` |
+> | 5 | `five_arrows`, `five_arrows_gray`, `five_rating`, `five_quarters` |
+>
+> Pass the named string exactly as shown — camelCase (`5rating`), numeric-only (`3`), or mixed formats are not accepted.
+> **`cf databar` requires condition bounds.** The API expects a `condition` array internally. Always specify `--min.criteria_type` and `--max.criteria_type` (use `auto` for automatic bounds). Omitting them causes `'condition' key not found` even though both flags appear optional in the signature.
+> **`cf colorscale`/`cf databar` don't support the `formula` criteria type.** Valid `criteria_type` values for color-scale and data-bar stops are: `number`, `percent`, `percentile`, `minimum_value` (`min`), `maximum_value` (`max`), `automatic` (`auto`). Passing `--min.criteria_type formula` (or `mid`/`max`) fails with *"Color-scale rules don't support the 'formula' criteria type."* The `formula` criteria type is only valid for `cf classic` rules.
+> **`cf classic` supports a *different* set of criteria types** — the value-range types (`number`, `percent`, `percentile`, `min`/`minimum_value`, `max`/`maximum_value`, `automatic`) that color-scale/data-bar use are **not** valid for classic rules and fail with *"Classic rules don't support the '…' criteria type."* Valid `--condition.criteria_type` values for classic: `formula`, `number_comparison`, `date`, `text`, `cell_containing`, `average`, `standard_deviation`, `top_bottom_values`.
+> **Most classic criteria types require a `--condition.sub_criteria_type`** — omitting it fails at runtime with *"Invalid criteria sub-type."* Only `formula` needs no sub-type (just `--condition.value "=A1>50"`). Required sub-types by criteria type:
+>
+> | criteria_type | sub_criteria_type values |
+> |---------------|--------------------------|
+> | `number_comparison` | `eq`, `neq`, `between`, `not_between`, `gt`, `lt`, `gte`, `lte` |
+> | `date` | `yesterday`, `today`, `tomorrow`, `last_7_days`, `next_7_days`, `last_week`, `this_week`, `next_week`, `last_month`, `this_month`, `next_month`, `last_year`, `this_year`, `next_year` |
+> | `text` | `contains`, `not_contains`, `begins_with`, `ends_with` |
+> | `cell_containing` | `duplicate_values`, `unique_values`, `blanks`, `no_blanks`, `errors`, `no_errors` |
+> | `average` | `above`, `below`, `equal_or_above`, `below_or_equal` |
+> | `standard_deviation` | `one_above`, `one_below`, `two_above`, `two_below`, `three_above`, `three_below` |
+> | `top_bottom_values` | `top`, `bottom` |
+>
+> The simplest number/text comparisons are easier via `--when` (e.g. `--when ">50"`, `--when "contains 'foo'"`), which expands to the right criteria/sub-criteria automatically.
+
+---
+
+### Data Validation
+
+Use `dv` (or `data-validation`) to create and manage input-validation rules on cell ranges.
+
+```
+dv readrange <range>                                    Read-only preview of what applying DV would do (CREATE / EDIT / EXTEND_RANGE / EXTEND_DATA_VALIDATION / COLLISION); never mutates
+dv create <range> <criteria-type> [sub-criteria] [flags]   Create a validation rule (use --on-collision to handle overlaps)
+dv edit <range> [flags]                                 Edit an existing rule (all flags optional)
+dv manage                                               List all validation rules in the workbook
+dv manage --sheet <name|id>                             List rules for a specific sheet
+dv manage --range <A1:C5>                               List rules that apply to a range
+dv delete <range>                                       Clear the data validation rule for a range (aliases: dv remove, dv clear)
+dv delete <range> --sheet <name|id>                     Clear DV on a specific sheet
+```
+
+**Criteria types:** `whole-number`, `decimal`, `list`, `datetime`, `text-length`, `custom`, `text`, `cell-range`, `any-value`
+
+> **Sub-criteria operator requirement:** Criteria types that require a sub-criteria operator — `whole-number`, `decimal`, `text-length` use `between`, `notbetween`, `equal`, `notequal`, `gt`, `lt`, `gte`, `lte`; `datetime` uses `before`, `onorbefore`, `after`, `onorafter`, `on`, `noton`, `yesterday`, `today`, `tomorrow`, `last7days`, `next7days`, `lastweek`, `thisweek`, `nextweek`, `lastmonth`, `thismonth`, `nextmonth`, `lastyear`, `thisyear`, `nextyear`, `isvaliddatetime`; `text` uses `contains`, `notcontains`, `beginswith`, `endswith`. Types that do **not** need one: `list`, `cell-range`, `custom`, `any-value`.
+
+**Common flags:** `--val1 <value>`, `--val2 <value>`, `--delimiter <sep>`, `--show-list true|false`, `--sort-list true|false`, `--ignore-blanks true|false`, `--help-title <text>`, `--help-msg <text>`, `--hide-help`, `--error-title <text>`, `--error-msg <text>`, `--error-style stop|warning|info`, `--no-error-validation`, `--on-collision replace|abort` (default `replace`; alias `--force`)
+
+> **`list` criteria — pass the items in `--val1`, separated by the delimiter.** `dv create` uses `,` as the **default delimiter**, so `dv create A1:A10 list --val1 "Apple,Banana,Cherry"` yields three allowed values. Override with `--delimiter` only when a value itself contains a comma (e.g. `--val1 "Red;Green;Blue" --delimiter ;`). Do **not** put `\n` in `--val1` — escapes are not interpreted; they are stored as literal backslash-n and collapse the whole string into one allowed value, which then rejects every cell entry. Verify with `dv manage` — you should see each item as a separate value, e.g. `["Apple", "Banana", "Cherry"]`, not `["Apple\nBanana\nCherry"]`.
+
+> **Collision handling in `dv create`/`dv edit`.** By default the rule is applied regardless of overlaps — the engine splits/overwrites any affected cells (`--on-collision replace`, alias `--force`, is the default). Pass `--on-collision abort` when you want the command to run the readrange check first and **refuse** (change nothing) if the range overlaps an existing rule. Use `dv readrange <range>` when you just want to preview the action without applying anything.
+
+> **`cell-range` criteria — the `--val1` source must be a bare, same-sheet single row or single column.** Use `A1:A10` (single column) or `A1:E1` (single row). A genuinely 2‑D range like `A1:E10` is correctly rejected with *"Cell range must be a reference or defined name to single row or single column."* However, the same error also fires — misleadingly — for sources that are single-line but **not** supported: cross-sheet refs (`DataSheet!A1:A10`), `=`-prefixed refs (`=Sheet1!A1:A10`), and defined names (even one pointing at a single column). Despite the message advertising *"or defined name"*, defined names do **not** work here. If your list must live on another sheet, that isn't supported by `cell-range` — instead pass the items inline via `list` criteria, or place the source range on the same sheet as the validated cells.
+
+---
+
+### Themes
+
+```
+theme list                                              List all 22 available themes with their IDs and names
+theme apply <name|number>                               Apply a built-in theme to the entire workbook
+theme apply custom [color flags] [--font <name>]        Apply a fully custom theme (type 22)
+```
+
+**Built-in theme names (name → ID):**
+
+| Name | ID | Name | ID |
+|------|----|------|----|
+| zsheet | 1 | vivid | 8 |
+| solid | 2 | raksha-bandhan | 9 |
+| attractive | 3 | tree | 10 |
+| onam | 4 | spring | 11 |
+| flat | 5 | christmas | 12 |
+| retro | 6 | playful | 13 |
+| army | 7 | ocean-beach | 14 |
+| diverging | 15 | sheer | 16 |
+| architecture | 17 | executive | 18 |
+| essential | 19 | office | 20 |
+| legacy | 21 | — | — |
+
+**Custom theme color flags (each takes `R G B` values 0–255):**
+`--bg`, `--text`, `--light`, `--dark`, `--accent1` through `--accent6`, `--hyperlink`, `--font <name>`
+
+> `theme apply custom` requires at least one flag — bare `theme apply custom` is an error.
+> Theme applies to the **entire workbook** (all sheets). Always follow with `save --as` to persist.
+
+---
+
 ### Session
 ```
 undo                             Undo the last action
 redo                             Redo the last undone action
 help                             Show all commands
 help <topic>                     Show help for a specific feature
-                                 Topics: file, worksheet, cell, row, editing, find, view, table, format
+                                 Topics: file, worksheet, cell, checkbox, row, editing, find, view, table, pivot, chart, format, cf, dv, theme
 exit / quit                      Exit the CLI
 ```
 
@@ -1329,150 +1462,70 @@ chart axis SalesBarChart vtitle "Total Sales (USD)"
 
 ---
 
-## Chart Placement & Dashboard Design
+## Hyperlink Guide
 
-> Compact rules for deciding **whether**, **what**, and **where** to place charts. These extend the
-> chart commands above — they do not change them. The `--pos x,y,w,h` argument on `chart insert`
-> uses **pixels** (x,y = top-left offset of the sheet's drawing layer; w,h = chart size).
-> Everything below is expressed in that same `--pos` model so it slots straight into existing scripts.
-
-### 1. Purpose
-- Bad placement (overlap, charts over data, random sizes) makes a workbook look broken even when the numbers are right. Placement is part of correctness.
-- **Exploratory sheet** = charts can be rough, stacked, ad-hoc, sit next to their data. **Dashboard / presentation sheet** = charts are aligned, uniformly sized, titled, and laid out on a grid. Apply strict placement rules only on dashboard sheets; relax them on scratch/exploratory sheets.
-
-### 2. When to Create a Chart (vs. just a table)
-- **Chart adds value** → trends over time, comparisons across categories, part-to-whole, correlation, distribution.
-- **Table/pivot is enough** → exact lookups, ≤ 3 numbers, audit/detail records, data that will be read precisely not "shaped".
-- **Type quick-pick:** time → `line`; category compare → `column`/`bar`; ≤ 5 slices part-to-whole → `pie`/`pie_doughnut`; multi-metric → `column_grouped`. Never `pie` with > 6 slices → use `bar`. Never chart raw granular rows → pivot first.
-
-### 3. Dashboard Layout Principles
-- **KPI-first:** top strip = single-number KPI tiles (cell blocks, not charts). Charts go below.
-- **Top-to-bottom story:** most important / summary chart top-left → supporting detail lower / right. Reading order = Z pattern.
-- **Executive layout:** KPI row → 1 hero chart → 2–4 supporting charts → optional detail table.
-- **Grid placement:** pick a fixed cell/pixel grid and snap every object to it. Don't free-float.
-
-### 4. Placement Rules (hard rules)
-- **Snap to cell boundaries.** Choose `--pos` x/y so the chart starts on a column/row edge, not mid-cell.
-- **Uniform dimensions.** All charts in one row share the same `h`; same-class charts share the same `w`. Don't mix sizes arbitrarily.
-- **No overlap.** Two objects must never share pixel space (see occupancy math below).
-- **Whitespace gutter.** Leave a **20 px** gap between adjacent charts (horizontal and vertical).
-- **Stay printable.** Keep all charts left of the print-area right edge; don't push charts past the last KPI column.
-- **Multiple charts:** lay out row-by-row, left→right, top→bottom; never let the next chart start before the previous one ends + gutter.
-
-### 5. Sheet Organization
-- `RawData` — untouched source rows. Never put charts here.
-- `Calc` / pivot sheets — pivots + helper formulas. Charts only if exploratory.
-- `Dashboard` — the only sheet with the strict grid + KPIs + final charts.
-- **Naming:** `RawData`, `Calc`, `Dashboard` (Title Case, no `Sheet1`). Charts: `<Metric><Type>` e.g. `RevenueLine`, `SalesByRegionBar`.
-
-### 6. Sizing Guidelines (pixels, for `--pos`)
-| Size | w × h | Use for |
-|---|---|---|
-| Small | `300 × 200` | KPI sparkline / 4-up grid tile |
-| Medium | `450 × 300` | standard 2-up dashboard chart |
-| Large | `700 × 400` | hero / single-chart report |
-- Resize rule: if available width < chart `w` + gutter, drop to the next size down before wrapping to a new row. Never shrink below Small.
-
-### 7. Formatting Standards
-- **Title:** every chart gets a real title — `chart style <name> title "..."`. No chart named `"Chart Title"` survives to save.
-- **Legend:** on for ≥ 2 series, off for single series (`chart style <name> legend on|off`).
-- **Data labels:** on for pie / few-bar charts; off for dense line/column.
-- **Gridlines:** keep light horizontal only; drop vertical clutter where supported.
-- **Colours/theme:** use the Zoho green palette (`#1A7346`, `#2E9E63`, `#A8D5B5`, panel tint `#E8F7EE`). No Office blue.
-- **Fonts:** consistent across all charts; titles slightly larger than labels.
-
-### 8. Automated Placement Algorithm
-Compute placement in pixels before inserting. Treat the dashboard origin as `(ORIGIN_X, ORIGIN_Y)`.
+### Inserting links
 
 ```
-GUTTER = 20
-Maintain a list OCCUPIED of placed rects: (x, y, w, h)
+# Web URL — type 0 is the default, no --type needed
+cell set A1 --hyperlink "https://example.com" --text "Visit Site"
 
-place_chart(w, h):
-  1. Start cursor at (ORIGIN_X, current_row_y)
-  2. If cursor.x + w > PRINT_RIGHT_EDGE:        # row full → wrap
-        cursor.x = ORIGIN_X
-        current_row_y += max_h_in_row + GUTTER  # drop below tallest in finished row
-  3. candidate = (cursor.x, current_row_y, w, h)
-  4. If candidate overlaps any rect in OCCUPIED  # see overlap test
-        shift cursor.x right past that rect + GUTTER, retry from step 2
-  5. Commit: append candidate to OCCUPIED
-        cursor.x += w + GUTTER
-        max_h_in_row = max(max_h_in_row, h)
-  6. Emit: chart insert <range> <type> --pos candidate.x,candidate.y,w,h
+# Email — must specify --type 2
+cell set A2 --hyperlink "hr@company.com" --type 2 --text "Email HR"
+
+# Jump to a cell range in another sheet — type 1
+cell set A3 --hyperlink "Sheet2!A1" --type 1 --text "Go to Sheet2"
+
+# Phone number — type 3
+cell set A4 --hyperlink "+919876543210" --type 3 --text "Call Support"
+
+# Defined name — type 4 (name must already exist in the workbook)
+cell set A5 --hyperlink "SalesData" --type 4 --text "Jump to SalesData"
 ```
 
-**Overlap test** (two rects A,B overlap iff): `A.x < B.x+B.w AND A.x+A.w > B.x AND A.y < B.y+B.h AND A.y+A.h > B.y`.
+| `--type` | Meaning |
+|----------|---------|
+| 0 | WEB_PAGE (default — omit `--type` for web URLs) |
+| 1 | RANGE (sheet-qualified ref, e.g. `Sheet2!A1`) |
+| 2 | EMAIL |
+| 3 | TELEPHONE |
+| 4 | DEFINED_NAME (name must exist in the workbook) |
 
-**Detecting occupied ranges:** charts you placed (track in OCCUPIED) + KPI/title cell blocks (convert their cell range to pixels and seed OCCUPIED with them before placing any chart).
+- Always provide `--text` — without it the raw URL is shown in the cell.
+- `--hyperlink` replaces the cell value entirely; no separate `cell set` is needed.
 
-**Next-slot rule:** first candidate, scanning left→right then top→bottom, that overlaps nothing and fits inside the print edge.
+---
 
-**Fallback when no space:** (a) shrink the chart one size tier and retry; (b) if still no fit, start a new row; (c) if the sheet is full, create a second dashboard sheet (`Dashboard2`) rather than overlapping — never place a chart that fails the overlap test.
+## Theme Guide
 
-### 9. Common Failure Cases (and the fix)
-- Overlapping charts → run the overlap test before every insert; never reuse a `--pos`.
-- Chart covering data → seed OCCUPIED with KPI/table cell rects first; keep charts in the dedicated chart zone.
-- Inconsistent sizing → use only Small/Medium/Large; share `h` within a row.
-- Too many charts on one sheet (> 6) → split into sections or a second dashboard sheet.
-- Untitled charts → rename + set title immediately after each insert.
-- Clutter → cap at ~6 charts, keep the 20 px gutter, strip excess gridlines/labels.
+### Applying a built-in theme
 
-### 10. Concrete Examples
-
-**Single-chart report (Large, top-left):**
 ```
-chart insert 'Calc'!A1:B13 line --pos 0,0,700,400
-chart rename "Chart Title" RevenueLine
-chart style RevenueLine title "Monthly Revenue"
-```
-
-**Two-chart comparison (two Medium side by side, 20 px gutter):**
-```
-chart insert 'Calc'!A1:B10 column --pos 0,0,450,300
-chart rename "Chart Title" SalesBar
-chart style SalesBar title "Sales by Region"
-chart insert 'Calc'!D1:E10 pie --pos 470,0,450,300   # 0+450+20 = 470
-chart rename "Chart Title" SharePie
-chart style SharePie title "Market Share"
+theme list                          # see all 22 themes and their IDs
+theme apply vivid                   # apply by name
+theme apply 8                       # same result — apply by ID
+theme apply ocean-beach             # hyphenated alias accepted
 ```
 
-**Four-chart dashboard (2×2 grid of Small, 20 px gutters):**
+### Applying a custom theme
+
 ```
-chart insert 'Calc'!A1:B8  column --pos 0,0,300,200
-chart rename "Chart Title" C1
-chart insert 'Calc'!D1:E8  line   --pos 320,0,300,200    # 300+20
-chart rename "Chart Title" C2
-chart insert 'Calc'!A10:B17 bar   --pos 0,220,300,200    # 200+20
-chart rename "Chart Title" C3
-chart insert 'Calc'!D10:E17 pie   --pos 320,220,300,200
-chart rename "Chart Title" C4
+theme apply custom \
+  --bg 255 255 255 \
+  --text 0 0 0 \
+  --light 230 230 250 \
+  --dark 20 20 60 \
+  --accent1 126 87 201 \
+  --accent2 0 150 136 \
+  --accent3 255 87 34 \
+  --hyperlink 33 150 243 \
+  --font "Tahoma"
 ```
 
-**KPI + charts dashboard (KPI tiles in cells, charts start below them):**
-```
-# KPI tiles occupy A1:H4 (cells). Convert to pixels and place charts BELOW (y starts after tile band).
-cell set A1 "Total Revenue"
-cell set A2 "=Calc!B20" --formula
-# ...more KPI tiles across row...
-chart insert 'Calc'!A1:B13 line   --pos 0,110,450,300    # y=110 clears the KPI band
-chart rename "Chart Title" RevTrend
-chart style RevTrend title "Revenue Trend"
-chart insert 'Calc'!D1:E10 column --pos 470,110,450,300
-chart rename "Chart Title" RegionBars
-chart style RegionBars title "By Region"
-```
-
-### Pre-Save Placement Checklist (agent runs before `save`)
-- [ ] Strict grid applied only on the `Dashboard` sheet; exploratory sheets exempt
-- [ ] Every chart's `--pos` snaps to a cell/grid boundary
-- [ ] No two objects overlap (overlap test passed against all charts + KPI/table cell rects)
-- [ ] ≥ 20 px gutter between every adjacent chart
-- [ ] Each chart sized Small / Medium / Large only; rows share a common height
-- [ ] All charts inside the print-area right edge; ≤ 6 charts per sheet (else split / `Dashboard2`)
-- [ ] KPIs in top strip; hero chart top-left; supporting charts follow reading order
-- [ ] Every chart renamed away from `"Chart Title"` and given a real title immediately after insert
-- [ ] Zoho green palette + consistent fonts on all charts
+- At least one flag is required — `theme apply custom` alone is an error.
+- Theme applies to the **entire workbook** (all sheets).
+- Manual cell formatting set before the theme apply is preserved as an override.
+- Always save immediately after: `save --as output.xlsx`
 
 ---
 
@@ -1492,8 +1545,6 @@ chart style RegionBars title "By Region"
 - [ ] Pivot counter is tracked globally across all sheets (`PivotTable1`, `PivotTable2`, …)
 - [ ] Every `chart insert` is immediately followed by `chart rename "Chart Title" Name`
 - [ ] No two charts are inserted without renaming the first — both would share `"Chart Title"` and the first becomes unreachable
-- [ ] Chart `--pos` values pass the overlap test (no chart overlaps another chart or a KPI/table cell block); ≥ 20 px gutter between charts
-- [ ] Dashboard charts use only Small/Medium/Large sizes, snap to grid, stay inside print edge, and number ≤ 6 per sheet (see Chart Placement & Dashboard Design)
 - [ ] `table select` uses a cell range, not a table name
 - [ ] `table deletecol` uses a full cell range, not a bare column letter
 - [ ] `table insertcol` replaced with `col insert` workaround
@@ -1503,3 +1554,13 @@ chart style RegionBars title "By Region"
 - [ ] `numformat` applied to column ranges, not individual cells
 - [ ] Every sheet ends with: merge → format → row `--auto` → col `--auto` (in that order)
 - [ ] `save --as` appears exactly once, at the very end
+- [ ] `cell set --hyperlink` uses `--type` for non-web links (2=EMAIL, 1=RANGE, 3=TELEPHONE, 4=DEFINED_NAME)
+- [ ] Every `cell set --hyperlink` includes `--text` so the display label is set
+- [ ] `dv create`/`dv edit` apply by default even over overlaps; pass `--on-collision abort` only when you want the command to refuse on an overlap
+- [ ] `dv create ... list` passes items in `--val1` separated by the delimiter (default `,`, e.g. `"Apple,Banana,Cherry"`) — never `\n`-separated; confirm via `dv manage` that items appear as separate values
+- [ ] `cf classic` insert requires `--range`; edit omits it (uses cached range from `cf list`) — flags are identical for both
+- [ ] `cf` `#index` references follow creation order (new rules append at the end, per sheet); `cf delete` shifts higher numbers down so delete highest-index-first; `cf move` does not change `#index`. When the order isn't predictable (GUI-built docs, prior runs) precede index ops with `cf list`, or use `--rule-id`
+- [ ] `cf iconset --set` uses snake\_case with number spelled out (`three_arrows`, `five_rating`, `four_traffic_lights`, etc.) — camelCase, numeric-only, or mixed formats are not accepted
+- [ ] `cf databar` includes `--min.criteria_type auto --max.criteria_type auto` — omitting condition bounds causes `'condition' key not found` at runtime
+- [ ] `theme apply custom` has at least one color flag
+- [ ] After `theme apply`, a `save --as` follows to persist the theme
