@@ -172,6 +172,7 @@ freeze B2
 format bold A1:Z1 true
 format fontsize A1:Z1 11
 format fontcolor A1:Z1 255 255 255       # #FFFFFF white text
+format fillcolor A1:Z1 26 115 70         # #1A7346 green text
 
 # ── Body text ─────────────────────────────────────────────────────────────────
 format fontsize A2:Z500 10
@@ -874,6 +875,8 @@ format subscript <range> <true|false>         Toggle subscript
 format fontsize <range> <size>                Set font size (numeric, e.g. 12)
 format fontcolor <range> <r> <g> <b>          Set font color (RGB values 0-255)
 format fontcolor <range> --auto               Set automatic font color
+format fillcolor <range> <r> <g> <b>        Set fill color (RGB 0-255)
+format fillcolor <range> --none             Remove fill color
 format textwrap <range> <mode>                Set text wrapping mode:
                                                 wrap     — wrap to next line inside cell
                                                 overflow — flow past cell into adjacent empty cells
