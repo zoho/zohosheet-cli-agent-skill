@@ -77,7 +77,9 @@ Apply these using `format fontcolor` and `format` background commands. Never sub
 
 ### Structure & Layout Rules
 
-- **Row 1** is always the primary header row — bold, `#1A7346` background, `#FFFFFF` text
+- **Title row** (merged, full-width, e.g. `A1:L1`) — bold, `#1A7346` background, `#FFFFFF` text. This is the sheet/report title, NOT the table header.
+- **Table header row** — whatever row is the top row of the range passed to `table create <range> --headers` (this is often row 2, 4, or 5, depending on how many title/spacer rows precede it — never assume it's row 1). This row gets its OWN `#1A7346` background + `#FFFFFF` bold text, applied to its actual row number, not `A1:Z1`.
+- **Never conflate the two.** A merged title bar and a table header are different rows with the same color treatment — each must be targeted explicitly by its real row number.
 - **Freeze row 1** (and column A if the sheet has row labels) on every sheet — `freeze B2`
 - **Alternate row banding**: even rows get `#D6F0E0`, odd rows stay `#FFFFFF`
 - **Total / summary rows**: `#1A7346` background, `#FFFFFF` bold text — placed at the bottom of each data block
@@ -110,6 +112,12 @@ table options EmpRoster 0 true
 table options EmpRoster 2 true
 table options EmpRoster 6 false
 ```
+
+---
+
+# Header row of this table is row 5 (top of A5:H10) — format it explicitly, don't rely on A1:Z1
+format fillcolor A5:H5 26 115 70
+format fontcolor A5:H5 255 255 255
 
 ---
 
@@ -171,8 +179,19 @@ freeze B2
 # ── Header row (row 1) ────────────────────────────────────────────────────────
 format bold A1:Z1 true
 format fontsize A1:Z1 11
+format fillcolor A1:Z1 26 115 70
 format fontcolor A1:Z1 255 255 255       # #FFFFFF white text
-format fillcolor A1:Z1 26 115 70         # #1A7346 green text
+
+# ── Title row (row 1, merged full-width — the sheet title, not the table header) ──
+format fillcolor A1:Z1 26 115 70
+format fontcolor A1:Z1 255 255 255       # #FFFFFF white text
+
+# ── Table header row (top row of the range used in `table create <range> --headers`) ──
+# ⚠️ Replace <headerRow> below with the ACTUAL row number where the table header lives.
+# This is NOT always row 1 — count title/spacer rows first. Example: if table create
+# was `table create A5:L20 --headers`, the header row is 5, so use A5:Z5.
+format fillcolor A<headerRow>:Z<headerRow> 26 115 70
+format fontcolor A<headerRow>:Z<headerRow> 255 255 255        # #1A7346 green text
 
 # ── Body text ─────────────────────────────────────────────────────────────────
 format fontsize A2:Z500 10
@@ -529,11 +548,32 @@ worksheet reorder <position>         Move sheet to a position
 
 ### Cell Operations
 ```
-cell get <ref>                   Read the value, formula, and type of a cell (e.g. cell get B5)
-cell set <ref> "<value>"         Write a literal value (e.g. cell set A1 "Revenue")
-cell set <ref> --formula <expr>  Write a formula  (e.g. cell set B10 --formula =SUM(B2:B9))
+cell get <ref>                       Read the value, formula, and type of a single cell (e.g. cell get B5)
+cell get <range> [--page <n>]        Read every cell in a range, paginated (e.g. cell get B2:D50 --page 2)
+cell set <ref> "<value>"             Write a literal value (e.g. cell set A1 "Revenue")
+cell set <ref> --formula <expr>      Write a formula  (e.g. cell set B10 --formula =SUM(B2:B9))
 cell set <ref> --hyperlink <url> [--text <label>] [--type <n>]   Insert a hyperlink (0=WEB_PAGE default, 1=RANGE, 2=EMAIL, 3=TELEPHONE, 4=DEFINED_NAME)
-cell set <ref> --note <text>     Set a note/comment on a cell
+cell set <ref> --note <text>         Set a note/comment on a cell
+```
+
+**`cell get` over a range:** passing a `start:end` reference (anything containing `:`) instead of a
+single cell switches to range mode. It fetches every cell in the range in one engine call and prints
+a table with columns `Ref | Display | Raw | Formula`, walking the range row-major (row by row,
+left to right within each row).
+
+- **Pagination is mandatory for large ranges** — results are capped at **25 cells per page**. If the
+  range contains more than 25 cells, only the first page is shown unless you pass `--page <n>`.
+- Use `--page <n>` (1-based) to walk subsequent pages: `cell get B2:D50 --page 2`, `--page 3`, etc.
+- The header line shows `— page X of Y` whenever a range spans more than one page, so check it to
+  know how many pages to iterate.
+- Requesting a page beyond the last one returns an error stating how many pages actually exist —
+  use that to know when to stop looping rather than guessing from row/column counts.
+- To read/validate an entire large range (e.g. auditing formulas or values across a big table),
+  loop `cell get <range> --page 1`, `--page 2`, … until the returned page count is reached, rather
+  than issuing many single-cell `cell get` calls.
+```
+> cell get B2:D50            ← page 1 of N (first 25 cells, row-major)
+> cell get B2:D50 --page 2   ← next 25 cells
 ```
 
  **Quoting rule — mandatory:** Always wrap every `cell set` value in double quotes — numbers, dates, emoji, currency symbols included. Unquoted values fail silently or misparse on spaces and special characters. Formulas are the **only** exception: use the `--formula` flag with no quotes, or the formula becomes plain text.
@@ -1345,6 +1385,7 @@ it directly rather than letting the file default to Excel.
 - Use `name add` to make formulas readable — `=SUM(Revenue)` is clearer than `=SUM(B2:B100)`
 - For large datasets, generate a `.zs` script rather than issuing commands interactively
 - `cell get` returns the value, the formula (if any), and the data type — useful for validation
+- `cell get <range> --page <n>` reads a whole range at once (25 cells/page) — loop pages instead of issuing one `cell get` per cell
 - `copy A1 D1:D10` tiles the single source cell across the entire destination range
 - `move` reads the source values, clears the source, then writes to the destination — source is always erased
 - `clipboardcopy A1:C5` copies cell display values as tab-separated text to the system clipboard (max 10,000 cells)
